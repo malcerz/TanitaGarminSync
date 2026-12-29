@@ -341,7 +341,7 @@ class MainActivity : AppCompatActivity() {
             text = n(m.weightKg, 2) + " kg"
             textSize = 44f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(color(com.google.android.material.R.attr.colorPrimary))
+            setTextColor(getColor(R.color.tanita_primary))
             setPadding(0, dp(8), 0, dp(12))
         })
         val data = listOf("Tłuszcz" to (n(m.bodyFatPercent) + " %"), "BMI" to n(m.bmi),

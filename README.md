@@ -1,6 +1,12 @@
-# TanitaGarminSync MVP 0.3
+# TanitaGarminSync 0.4.0
 
 Android: MyTANITA / Tanita RD-953 → Garmin Connect.
+
+## Pobierz aplikację
+
+**[Najnowsza wersja — GitHub Releases](https://github.com/malcerz/TanitaGarminSync/releases/latest)**
+
+[Wszystkie wydania](https://github.com/malcerz/TanitaGarminSync/releases) · plik instalacyjny: `TanitaGarminSync.apk`.
 
 ## Co działa
 
