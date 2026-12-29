@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowActionModeOverlay">true</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:statusBarColor">#FFFFFF</item>
-        <item name="android:colorAccent">#1565C0</item>
+        <item name="colorPrimary">@color/tanita_primary</item>
+        <item name="colorOnPrimary">@color/tanita_on_primary</item>
+        <item name="colorPrimaryContainer">@color/tanita_container</item>
+        <item name="colorOnPrimaryContainer">@color/tanita_on_container</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
     </style>
 </resources>

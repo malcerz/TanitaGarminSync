@@ -10,8 +10,8 @@ android {
         applicationId = "pl.tanitagarmin.sync"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
 
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
@@ -37,6 +37,7 @@ base {
 }
 
 dependencies {
+    implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.work:work-runtime:2.11.2")
     testImplementation("junit:junit:4.13.2")
 }

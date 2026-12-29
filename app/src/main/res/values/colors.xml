@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0E4C8A</color>
+    <color name="ic_launcher_background">#123C4B</color>
+    <color name="tanita_primary">#006B63</color>
+    <color name="tanita_on_primary">#FFFFFF</color>
+    <color name="tanita_container">#9EF2E6</color>
+    <color name="tanita_on_container">#00201D</color>
 </resources>

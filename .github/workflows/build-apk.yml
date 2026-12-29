@@ -1,21 +1,25 @@
-name: Build Android APK
+name: TanitaGarminSync
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: tanita-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Build debug APK
+    name: TanitaGarminSync — test and build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -42,10 +46,72 @@ jobs:
       - name: Build debug APK
         run: bash ./gradlew --no-daemon :app:assembleDebug
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: TanitaGarminSync-debug-apk
+          name: TanitaGarminSync-debug
           path: app/build/outputs/apk/debug/TanitaGarminSync-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Build and sign release APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in SIGNING_KEYSTORE_BASE64 ANDROID_SIGNING_STORE_PASSWORD ANDROID_SIGNING_KEY_ALIAS ANDROID_SIGNING_KEY_PASSWORD; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing developer signing secret: $key"
+              exit 1
+            fi
+          done
+          KEYSTORE_FILE="$RUNNER_TEMP/tanita-signing-keystore"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          (umask 077; printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE")
+          test -s "$KEYSTORE_FILE"
+          keytool -list -keystore "$KEYSTORE_FILE" -storepass:env ANDROID_SIGNING_STORE_PASSWORD -alias "$ANDROID_SIGNING_KEY_ALIAS" >/dev/null
+          bash ./gradlew --no-daemon :app:assembleRelease
+          mapfile -t apks < <(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -type f)
+          [[ "${#apks[@]}" -eq 1 ]] || { echo "::error::Expected exactly one release APK"; exit 1; }
+          TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          "$TOOLS/zipalign" -P 16 -f 4 "${apks[0]}" "$RUNNER_TEMP/tanita-aligned.apk"
+          "$TOOLS/apksigner" sign --ks "$KEYSTORE_FILE" --ks-key-alias "$ANDROID_SIGNING_KEY_ALIAS" --ks-pass env:ANDROID_SIGNING_STORE_PASSWORD --key-pass env:ANDROID_SIGNING_KEY_PASSWORD --out TanitaGarminSync.apk "$RUNNER_TEMP/tanita-aligned.apk"
+          "$TOOLS/apksigner" verify --verbose TanitaGarminSync.apk
+          KEY_SHA="$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env ANDROID_SIGNING_STORE_PASSWORD -alias "$ANDROID_SIGNING_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)"
+          "$TOOLS/apksigner" verify --print-certs TanitaGarminSync.apk | grep -Fi "$KEY_SHA" >/dev/null
+          BADGING="$("$TOOLS/aapt" dump badging TanitaGarminSync.apk)"
+          PACKAGE="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$BADGING" | head -n 1)"
+          VERSION="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<< "$BADGING" | head -n 1)"
+          [[ "$PACKAGE" == "pl.tanitagarmin.sync" && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          sha256sum TanitaGarminSync.apk > TanitaGarminSync.apk.sha256
+
+      - name: Upload signed APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: TanitaGarminSync
+          path: |
+            TanitaGarminSync.apk
+            TanitaGarminSync.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish stable release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$RELEASE_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; existing APK will not be overwritten."
+          else
+            gh release create "$tag" TanitaGarminSync.apk TanitaGarminSync.apk.sha256 --target "$GITHUB_SHA" --title "TanitaGarminSync $tag" --generate-notes --latest
+          fi

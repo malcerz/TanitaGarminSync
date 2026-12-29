@@ -1,6 +1,17 @@
 package pl.tanitagarmin.sync
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputLayout
+import com.google.android.material.textfield.TextInputEditText
+import android.content.res.Configuration
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -29,17 +40,20 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
     private lateinit var email: EditText
     private lateinit var password: EditText
     private lateinit var remember: CheckBox
-    private lateinit var autoSync: CheckBox
+    private lateinit var autoSync: MaterialSwitch
     private lateinit var autoStatus: TextView
     private lateinit var syncButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
     private lateinit var latestCard: LinearLayout
-    private lateinit var latestText: TextView
+    private lateinit var latestText: LinearLayout
+    private lateinit var updater: ReleaseUpdater
+    private lateinit var updateStatus: TextView
+    private lateinit var updateButton: Button
 
     private lateinit var garminStatus: TextView
     private lateinit var garminLoginButton: Button
@@ -60,7 +74,10 @@ class MainActivity : Activity() {
         syncPrefs = SyncPrefs(this)
         store = MeasurementStore(this)
         garminAuth = GarminAuthClient(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(buildUi())
+        updater = ReleaseUpdater(this) { message -> updateStatus.text = message }
+        updater.check(manual = false)
 
         securePrefs.loadCredentials()?.let {
             email.setText(it.email)
@@ -83,10 +100,18 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::autoStatus.isInitialized) refreshAutoUi()
+        if (::autoStatus.isInitialized) {
+            refreshAutoUi()
+            store.load()?.let { result ->
+                if (result.latest?.fingerprint() != latestMeasurement?.fingerprint()) showMeasurements(result, "Dane zapisane lokalnie")
+            }
+            refreshGarminUi()
+        }
+        if (::updater.isInitialized) updater.resume()
     }
 
     override fun onDestroy() {
+        if (::updater.isInitialized) updater.close()
         executor.shutdownNow()
         super.onDestroy()
     }
@@ -106,162 +131,229 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(32))
+            setPadding(dp(16), dp(12), dp(16), dp(24))
         }
-
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(color(com.google.android.material.R.attr.colorSurface))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(screen) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        WindowCompat.getInsetsController(window, screen).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
+        val holder = android.widget.FrameLayout(this)
+        scroll.addView(holder, android.widget.FrameLayout.LayoutParams(-1, -2))
+        holder.addView(root, android.widget.FrameLayout.LayoutParams(
+            minOf(resources.displayMetrics.widthPixels, dp(720)), -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ))
+        holder.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+            if (r-l != oldR-oldL && r-l > 0) {
+                val params = root.layoutParams
+                params.width = minOf(r-l, dp(720))
+                root.layoutParams = params
+            }
+        }
+        screen.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         root.addView(TextView(this).apply {
-            text = "Tanita → Garmin"
-            textSize = 28f
+            text = "Tanita Garmin Sync"
+            textSize = 29f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.rgb(25, 25, 25))
+            setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
         })
-        root.addView(TextView(this).apply {
-            text = "v0.3 • automatyczna synchronizacja RD-953 → Garmin Connect"
-            textSize = 14f
-            setTextColor(Color.DKGRAY)
-            setPadding(0, dp(4), 0, dp(22))
+        root.addView(body("MyTANITA  →  Garmin Connect", 15f).apply {
+            setPadding(0, dp(4), 0, dp(16))
         })
 
-        root.addView(sectionTitle("MyTANITA"))
-        root.addView(label("E-mail MyTANITA"))
-        email = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            hint = "adres używany w mytanita.eu"
-            setSingleLine(true)
+        val sync = section(root, "Synchronizacja")
+        autoStatus = body("", 13f)
+        sync.addView(autoStatus, matchWrap())
+        garminStatus = body("", 14f).apply { setPadding(0, dp(10), 0, dp(6)) }
+        sync.addView(garminStatus, matchWrap())
+        syncButton = action("Pobierz pomiary z MyTANITA") { startSync() }
+        sync.addView(syncButton, matchWrap())
+        garminSendButton = action("Wyślij ostatni pomiar do Garmin") { syncLatestNow() }
+        sync.addView(garminSendButton, matchWrap())
+        progress = ProgressBar(this).apply { visibility = View.GONE; isIndeterminate = true }
+        sync.addView(progress, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8)
+        })
+        status = body("Gotowe do połączenia z MyTANITA.", 13f).apply {
+            setPadding(0, dp(8), 0, 0)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        root.addView(email, matchWrap())
+        sync.addView(status, matchWrap())
 
-        root.addView(label("Hasło MyTANITA").apply { setPadding(0, dp(12), 0, 0) })
-        password = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = "hasło"
-            setSingleLine(true)
-        }
-        root.addView(password, matchWrap())
+        latestCard = section(root, "Ostatni pomiar")
+        latestText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        latestCard.addView(latestText, matchWrap())
+        renderMeasurement(null)
 
-        remember = CheckBox(this).apply {
-            text = "Zapamiętaj dane logowania na tym telefonie"
-            setPadding(0, dp(6), 0, dp(2))
-        }
-        root.addView(remember, matchWrap())
-
-        autoSync = CheckBox(this).apply {
+        val settings = section(root, "Ustawienia")
+        autoSync = MaterialSwitch(this).apply {
             text = "Automatyczna synchronizacja"
-            setPadding(0, dp(2), 0, dp(6))
+            minHeight = dp(48)
             setOnCheckedChangeListener { _, checked ->
                 if (suppressAutoListener) return@setOnCheckedChangeListener
                 if (checked) {
                     val mail = email.text.toString().trim()
                     val pass = password.text.toString()
                     if (mail.isNotBlank() && pass.isNotBlank()) {
-                        // Auto-sync musi mieć dostęp do MyTANITA po zamknięciu aplikacji.
                         securePrefs.saveCredentials(mail, pass)
                         remember.isChecked = true
                     }
                     AutoSyncManager.enable(this@MainActivity, runNow = garminAuth.isAuthenticated())
-                } else {
-                    AutoSyncManager.disable(this@MainActivity)
-                }
+                } else AutoSyncManager.disable(this@MainActivity)
                 refreshAutoUi()
             }
         }
-        root.addView(autoSync, matchWrap())
-
-        autoStatus = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.GRAY)
-            setPadding(0, 0, 0, dp(10))
+        settings.addView(autoSync, matchWrap())
+        settings.addView(body("Co 6 godzin; kontrola braków z ostatnich 7 dni raz w tygodniu.", 13f))
+        val accounts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val accountsToggle = action("Konta i logowanie", outlined = true) {
+            accounts.visibility = if (accounts.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
-        root.addView(autoStatus, matchWrap())
-
-        syncButton = Button(this).apply {
-            text = "POBIERZ POMIARY Z MyTANITA"
-            setOnClickListener { startSync() }
+        settings.addView(accountsToggle, matchWrap())
+        settings.addView(accounts, matchWrap())
+        accounts.addView(sectionTitle("MyTANITA"))
+        fun field(hint: String, kind: Int, passwordField: Boolean): EditText {
+            val wrapper = TextInputLayout(this).apply {
+                this.hint = hint
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                if (passwordField) endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            }
+            val edit = TextInputEditText(wrapper.context).apply {
+                inputType = kind
+                setSingleLine(true)
+            }
+            wrapper.addView(edit, matchWrap())
+            accounts.addView(wrapper, matchWrap().apply { bottomMargin = dp(8) })
+            return edit
         }
-        root.addView(syncButton, matchWrap())
-
-        progress = ProgressBar(this).apply {
-            visibility = View.GONE
-            isIndeterminate = true
+        email = field("E-mail MyTANITA", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, false)
+        password = field("Hasło MyTANITA", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, true)
+        remember = com.google.android.material.checkbox.MaterialCheckBox(this).apply {
+            text = "Zapamiętaj dane na tym telefonie"
+            minHeight = dp(48)
         }
-        root.addView(progress, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            topMargin = dp(12)
-        })
-
-        status = TextView(this).apply {
-            text = "Gotowe do połączenia z MyTANITA."
-            textSize = 14f
-            setTextColor(Color.DKGRAY)
-            setPadding(0, dp(14), 0, dp(14))
+        accounts.addView(remember, matchWrap())
+        accounts.addView(sectionTitle("Garmin Connect"))
+        garminLoginButton = action("Zaloguj do Garmin Connect") {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, GarminLoginActivity::class.java), REQ_GARMIN_LOGIN)
         }
-        root.addView(status, matchWrap())
+        accounts.addView(garminLoginButton, matchWrap())
+        garminLogoutButton = action("Wyloguj Garmin", outlined = true) {
+            MaterialAlertDialogBuilder(this).setTitle("Wylogować Garmin?")
+                .setMessage("Automatyczna synchronizacja będzie czekać na ponowne logowanie.")
+                .setNegativeButton("Anuluj", null)
+                .setPositiveButton("Wyloguj") { _, _ ->
+                    garminAuth.logout()
+                    refreshGarminUi()
+                    refreshAutoUi()
+                }.show()
+        }
+        accounts.addView(garminLogoutButton, matchWrap())
+        if (securePrefs.loadCredentials() == null || !garminAuth.isAuthenticated()) accounts.visibility = View.VISIBLE
 
-        latestCard = LinearLayout(this).apply {
+        val about = section(root, "Aktualizacje")
+        updateStatus = body("Wersja " + packageManager.getPackageInfo(packageName, 0).versionName, 14f)
+        about.addView(updateStatus, matchWrap())
+        updateButton = action("Sprawdź aktualizacje", outlined = true) { updater.check(manual = true) }
+        about.addView(updateButton, matchWrap())
+        about.addView(body("Aktualizacje z oficjalnych wydań GitHub. Instalacja wymaga potwierdzenia Androida.", 12f))
+        return screen
+    }
+
+    private fun color(attr: Int) = MaterialColors.getColor(this, attr, Color.GRAY)
+    private fun body(value: String, size: Float) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
+    }
+    private fun section(parent: LinearLayout, title: String): LinearLayout {
+        val card = MaterialCardView(this).apply {
+            radius = dp(24).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            strokeColor = color(com.google.android.material.R.attr.colorOutlineVariant)
+            setCardBackgroundColor(color(com.google.android.material.R.attr.colorSurfaceContainerLow))
+        }
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
-            visibility = View.GONE
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(245, 247, 250))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.rgb(220, 224, 230))
-            }
         }
-        latestCard.addView(TextView(this).apply {
-            text = "Ostatni pomiar"
-            textSize = 17f
+        content.addView(sectionTitle(title), matchWrap())
+        card.addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
+        parent.addView(card, matchWrap().apply { bottomMargin = dp(14) })
+        return content
+    }
+    private fun action(title: String, outlined: Boolean = false, callback: () -> Unit): MaterialButton {
+        val button = if (outlined) MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
+            else MaterialButton(this)
+        return button.apply {
+            text = title
+            isAllCaps = false
+            minHeight = dp(48)
+            setOnClickListener { callback() }
+        }
+    }
+
+    private fun renderMeasurement(m: Measurement?) {
+        latestText.removeAllViews()
+        if (m == null) {
+            latestText.addView(body("Brak pomiaru. Pobierz dane z MyTANITA.", 14f))
+            return
+        }
+        fun n(v: Double?, decimals: Int = 1): String =
+            v?.let { String.format(Locale.forLanguageTag("pl-PL"), "%.${decimals}f", it) } ?: "—"
+        fun metric(parent: LinearLayout, label: String, value: String) {
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(color(com.google.android.material.R.attr.colorSurfaceContainerHighest))
+                    cornerRadius = dp(18).toFloat()
+                }
+            }
+            tile.addView(body(label, 12f))
+            tile.addView(TextView(this).apply {
+                text = value
+                textSize = 21f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
+            })
+            parent.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginEnd = dp(4); marginStart = dp(4); bottomMargin = dp(8)
+            })
+        }
+        latestText.addView(body(m.date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy  HH:mm")), 13f))
+        latestText.addView(TextView(this).apply {
+            text = n(m.weightKg, 2) + " kg"
+            textSize = 44f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.rgb(25, 25, 25))
+            setTextColor(color(com.google.android.material.R.attr.colorPrimary))
+            setPadding(0, dp(8), 0, dp(12))
         })
-        latestText = TextView(this).apply {
-            textSize = 16f
-            setTextColor(Color.rgb(35, 35, 35))
-            setPadding(0, dp(10), 0, 0)
+        val data = listOf("Tłuszcz" to (n(m.bodyFatPercent) + " %"), "BMI" to n(m.bmi),
+            "Mięśnie" to (n(m.muscleMassKg, 2) + " kg"), "Woda" to (n(m.bodyWaterPercent) + " %"),
+            "Tłuszcz trzewny" to n(m.visceralFat, 0), "Masa kostna" to (n(m.boneMassKg, 2) + " kg"),
+            "BMR" to (n(m.bmrKcal, 0) + " kcal"), "Wiek metaboliczny" to n(m.metabolicAge, 0),
+            "Jakość mięśni" to n(m.muscleQuality, 0), "Typ sylwetki" to n(m.physiqueRating, 0))
+        data.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            pair.forEach { (label, value) -> metric(row, label, value) }
+            latestText.addView(row, matchWrap())
         }
-        latestCard.addView(latestText)
-        root.addView(latestCard, matchWrap())
-
-        root.addView(sectionTitle("Garmin Connect").apply { setPadding(0, dp(26), 0, dp(8)) })
-        garminStatus = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.DKGRAY)
-            setPadding(0, 0, 0, dp(8))
-        }
-        root.addView(garminStatus, matchWrap())
-
-        garminLoginButton = Button(this).apply {
-            text = "ZALOGUJ DO GARMIN CONNECT"
-            setOnClickListener {
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(this@MainActivity, GarminLoginActivity::class.java), REQ_GARMIN_LOGIN)
-            }
-        }
-        root.addView(garminLoginButton, matchWrap())
-
-        garminSendButton = Button(this).apply {
-            text = "SYNCHRONIZUJ TERAZ"
-            setOnClickListener { syncLatestNow() }
-        }
-        root.addView(garminSendButton, matchWrap())
-
-        garminLogoutButton = Button(this).apply {
-            text = "WYLOGUJ GARMIN"
-            setOnClickListener {
-                garminAuth.logout()
-                refreshGarminUi()
-                garminStatus.text = "Garmin Connect: wylogowano. Auto-sync czeka na ponowne logowanie."
-            }
-        }
-        root.addView(garminLogoutButton, matchWrap())
-
-        root.addView(TextView(this).apply {
-            text = "Auto-sync sprawdza najnowszy pomiar co 6 godzin. Raz na 7 dni robi kontrolę braków wyłącznie z ostatnich 7 dni. Przy pierwszym uruchomieniu v0.3 nie importuje starego tygodnia."
-            textSize = 13f
-            setTextColor(Color.GRAY)
-            setPadding(0, dp(10), 0, 0)
-        })
-
-        return ScrollView(this).apply { addView(root) }
     }
 
     private fun startSync() {
@@ -366,12 +458,7 @@ class MainActivity : Activity() {
         status.text = "$prefix • ${result.uniqueRows} unikalnych pomiarów" +
             if (result.duplicateRows > 0) " • usunięto ${result.duplicateRows} duplikatów" else ""
 
-        if (latest == null) {
-            latestCard.visibility = View.GONE
-            return
-        }
-        latestCard.visibility = View.VISIBLE
-        latestText.text = formatMeasurement(latest)
+        renderMeasurement(latest)
     }
 
     private fun refreshGarminUi() {
@@ -390,31 +477,12 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun formatMeasurement(m: Measurement): String {
-        val dt = m.date.format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
-        fun n(v: Double?, decimals: Int = 1): String =
-            v?.let { String.format(Locale.US, "%.${decimals}f", it).replace('.', ',') } ?: "—"
-
-        return buildString {
-            append(dt).append('\n')
-            append("Waga: ").append(n(m.weightKg, 2)).append(" kg\n")
-            append("BMI: ").append(n(m.bmi)).append('\n')
-            append("Tłuszcz: ").append(n(m.bodyFatPercent)).append(" %\n")
-            append("Tłuszcz trzewny: ").append(n(m.visceralFat, 0)).append('\n')
-            append("Masa mięśniowa: ").append(n(m.muscleMassKg, 2)).append(" kg\n")
-            append("Jakość mięśni: ").append(n(m.muscleQuality, 0)).append('\n')
-            append("Masa kostna: ").append(n(m.boneMassKg, 2)).append(" kg\n")
-            append("BMR: ").append(n(m.bmrKcal, 0)).append(" kcal\n")
-            append("Wiek metaboliczny: ").append(n(m.metabolicAge, 0)).append('\n')
-            append("Woda: ").append(n(m.bodyWaterPercent)).append(" %\n")
-            append("Physique rating: ").append(n(m.physiqueRating, 0))
-        }
-    }
-
     private fun setBusy(busy: Boolean, message: String) {
         syncButton.isEnabled = !busy
         progress.visibility = if (busy) View.VISIBLE else View.GONE
-        if (::garminSendButton.isInitialized) garminSendButton.isEnabled = !busy
+        if (::garminSendButton.isInitialized) {
+            if (busy) garminSendButton.isEnabled = false else refreshGarminUi()
+        }
         if (message.isNotBlank()) status.text = message
     }
 
@@ -422,7 +490,7 @@ class MainActivity : Activity() {
         this.text = text
         textSize = 19f
         setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.rgb(30, 30, 30))
+        setTextColor(color(com.google.android.material.R.attr.colorOnSurface))
         setPadding(0, 0, 0, dp(8))
     }
 

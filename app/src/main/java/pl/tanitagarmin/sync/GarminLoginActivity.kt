@@ -1,6 +1,10 @@
 package pl.tanitagarmin.sync
 
-import android.app.Activity
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.color.MaterialColors
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -20,7 +24,7 @@ import pl.tanitagarmin.sync.garmin.GarminAuthClient
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-class GarminLoginActivity : Activity() {
+class GarminLoginActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var status: TextView
     private val executor = Executors.newSingleThreadExecutor()
@@ -30,6 +34,7 @@ class GarminLoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         title = "Garmin Connect"
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(buildUi())
         configureWebView()
         webView.loadUrl(GarminAuthClient.SSO_LOGIN_URL)
@@ -46,11 +51,21 @@ class GarminLoginActivity : Activity() {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(MaterialColors.getColor(this@GarminLoginActivity, com.google.android.material.R.attr.colorSurface, Color.WHITE))
+            ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+                val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+                insets
+            }
+            val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            WindowCompat.getInsetsController(window, this).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
         }
         status = TextView(this).apply {
             text = "Zaloguj się do Garmin Connect w oknie poniżej. Hasło pozostaje na stronie Garmin."
-            setTextColor(Color.DKGRAY)
+            setTextColor(MaterialColors.getColor(this@GarminLoginActivity, com.google.android.material.R.attr.colorOnSurface, Color.DKGRAY))
             textSize = 14f
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }

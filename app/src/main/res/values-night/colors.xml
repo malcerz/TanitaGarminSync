@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="tanita_primary">#80D5C9</color>
+    <color name="tanita_on_primary">#003733</color>
+    <color name="tanita_container">#005049</color>
+    <color name="tanita_on_container">#9EF2E6</color>
+</resources>

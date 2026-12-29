@@ -59,3 +59,14 @@ Instalacja ADB:
 Garmin Connect nie udostępnia zwykłego publicznego konsumenckiego API do tej synchronizacji. Logowanie korzysta z bieżącego przepływu SSO → DI OAuth2 i może wymagać zmian, jeśli Garmin zmieni mechanizm logowania.
 
 Timestamp MyTANITA jest interpretowany jako `Europe/Warsaw`, a FIT zapisuje właściwy czas protokołu po konwersji.
+
+
+## v0.4.0 — interfejs i aktualizacje
+
+Material 3, jasny/ciemny motyw systemowy, ekran pomiaru, karty synchronizacji i ustawień, adaptacyjna ikona z wariantem monochromatycznym. Mechanizm MyTANITA/Garmin i harmonogram 6 h / 7 dni pozostają bez zmian.
+
+Aktualizator sprawdza publiczne GitHub Releases podczas uruchomienia (maksymalnie raz na 24 h po udanym sprawdzeniu) lub na żądanie. Pobiera wyłącznie asset `TanitaGarminSync.apk` z nowszego stabilnego wydania. Sprawdza rozmiar, SHA-256 jeśli GitHub udostępni digest, nazwę pakietu, versionCode oraz certyfikat podpisu przed otwarciem systemowego instalatora. Android wymaga potwierdzenia użytkownika.
+
+### Wydania podpisane
+
+GitHub Actions kompiluje debug APK i testy. Dla main buduje i podpisuje także release APK, weryfikuje certyfikat i publikuje nowy tag `v<versionName>` jako stabilne wydanie z APK oraz SHA-256. Istniejących wydań nie nadpisuje. Ustaw sekrety repozytorium: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (akceptowane są również odpowiedniki z prefiksem ANDROID_). Nie zmieniaj klucza między wydaniami; po zmianie klucza z debugowego na deweloperski może być konieczna jednorazowa reinstalacja. Zwiększaj versionCode i versionName przed każdym wydaniem.
