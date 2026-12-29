@@ -102,6 +102,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Enable KVM for Android emulator
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Smoke test signed APK on Android 16
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash .github/scripts/smoke-launch.sh
+
+      - name: Upload startup diagnostics
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: TanitaGarminSync-startup-diagnostics
+          path: startup-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Publish stable release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:

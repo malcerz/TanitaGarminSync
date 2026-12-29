@@ -1,4 +1,4 @@
-# TanitaGarminSync 0.4.0
+# TanitaGarminSync 0.4.1
 
 Android: MyTANITA / Tanita RD-953 → Garmin Connect.
 
@@ -76,3 +76,7 @@ Aktualizator sprawdza publiczne GitHub Releases podczas uruchomienia (maksymalni
 ### Wydania podpisane
 
 GitHub Actions kompiluje debug APK i testy. Dla main buduje i podpisuje także release APK, weryfikuje certyfikat i publikuje nowy tag `v<versionName>` jako stabilne wydanie z APK oraz SHA-256. Istniejących wydań nie nadpisuje. Ustaw sekrety repozytorium: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (akceptowane są również odpowiedniki z prefiksem ANDROID_). Nie zmieniaj klucza między wydaniami; po zmianie klucza z debugowego na deweloperski może być konieczna jednorazowa reinstalacja. Zwiększaj versionCode i versionName przed każdym wydaniem.
+
+## v0.4.1
+
+Poprawki inicjalizacji widoków Material, ekran diagnostyczny i awaryjny interfejs bez utraty ustawień, odłożone sprawdzanie aktualizacji oraz wyłączenie przenoszenia zaszyfrowanych danych logowania na inne urządzenie (klucze Android Keystore pozostają lokalne). Przed publikacją podpisany APK musi przejść test uruchomienia na emulatorze Android 16 w obu motywach.

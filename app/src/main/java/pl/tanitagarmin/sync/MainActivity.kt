@@ -22,6 +22,14 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.CompoundButton
+import android.widget.Switch
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.util.Log
+import android.widget.Toast
+import android.content.res.ColorStateList
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -44,7 +52,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var email: EditText
     private lateinit var password: EditText
     private lateinit var remember: CheckBox
-    private lateinit var autoSync: MaterialSwitch
+    private lateinit var autoSync: CompoundButton
+    private var safeUi = false
+    private var startupReport: String? = null
+    private var startupComplete = false
     private lateinit var autoStatus: TextView
     private lateinit var syncButton: Button
     private lateinit var progress: ProgressBar
@@ -70,44 +81,96 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        securePrefs = SecurePrefs(this)
-        syncPrefs = SyncPrefs(this)
-        store = MeasurementStore(this)
-        garminAuth = GarminAuthClient(this)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        setContentView(buildUi())
-        updater = ReleaseUpdater(this) { message -> updateStatus.text = message }
-        updater.check(manual = false)
+        try {
+            securePrefs = SecurePrefs(this)
+            syncPrefs = SyncPrefs(this)
+            store = MeasurementStore(this)
+            garminAuth = GarminAuthClient(this)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            try {
+                setContentView(buildUi())
+            } catch (e: Exception) {
+                recordStartupFailure("Material UI", e)
+                safeUi = true
+                setContentView(buildUi())
+            }
 
-        securePrefs.loadCredentials()?.let {
-            email.setText(it.email)
-            password.setText(it.password)
-            remember.isChecked = true
+            securePrefs.loadCredentials()?.let {
+                email.setText(it.email)
+                password.setText(it.password)
+                remember.isChecked = true
+            }
+            suppressAutoListener = true
+            autoSync.isChecked = if (syncPrefs.configured) syncPrefs.autoEnabled else true
+            suppressAutoListener = false
+            store.load()?.let { showMeasurements(it, "Dane zapisane lokalnie") }
+            refreshGarminUi()
+            refreshAutoUi()
+            runCatching { ensureAutoScheduled(runNow = false) }.onFailure {
+                Log.e("TanitaStartup", "WorkManager scheduling failed", it)
+                refreshAutoUi("Nie udało się zaplanować synchronizacji: ${it.javaClass.simpleName}")
+            }
+
+            updater = ReleaseUpdater(this) { message -> updateStatus.text = message }
+            startupComplete = true
+            // The updater must not interrupt first frame or prevent the main screen opening.
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) runCatching { updater.check(manual = false) }
+                    .onFailure { Log.e("TanitaStartup", "Update check", it) }
+            }
+        } catch (e: Exception) {
+            recordStartupFailure("Startup", e)
+            showStartupError()
         }
+    }
 
-        // v0.3: użytkownik poprosił o auto-sync. Przy pierwszym uruchomieniu tej
-        // wersji zaznaczamy opcję; faktyczne zadanie ruszy dopiero gdy mamy
-        // zapisane dane MyTANITA i aktywną sesję Garmin.
-        suppressAutoListener = true
-        autoSync.isChecked = if (syncPrefs.configured) syncPrefs.autoEnabled else true
-        suppressAutoListener = false
+    private fun recordStartupFailure(stage: String, e: Throwable) {
+        Log.e("TanitaStartup", stage, e)
+        startupReport = stage + "\n" + e.stackTraceToString()
+    }
 
-        store.load()?.let { showMeasurements(it, "Dane zapisane lokalnie") }
-        refreshGarminUi()
-        refreshAutoUi()
-        ensureAutoScheduled(runNow = false)
+    private fun copyStartupReport() {
+        val report = startupReport ?: return
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText("TanitaGarminSync crash", report))
+        Toast.makeText(this, "Skopiowano raport błędu", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showStartupError() {
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+        }
+        root.addView(TextView(this).apply {
+            text = "Tanita Garmin Sync — błąd uruchomienia"
+            textSize = 22f
+        })
+        root.addView(TextView(this).apply {
+            text = startupReport?.lineSequence()?.take(4)?.joinToString("\n").orEmpty()
+            textSize = 14f
+        })
+        root.addView(Button(this).apply {
+            text = "Kopiuj raport błędu"
+            setOnClickListener { copyStartupReport() }
+        })
+        root.addView(Button(this).apply {
+            text = "Spróbuj ponownie"
+            setOnClickListener { recreate() }
+        })
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     override fun onResume() {
         super.onResume()
-        if (::autoStatus.isInitialized) {
+        if (startupComplete && ::autoStatus.isInitialized) {
             refreshAutoUi()
             store.load()?.let { result ->
                 if (result.latest?.fingerprint() != latestMeasurement?.fingerprint()) showMeasurements(result, "Dane zapisane lokalnie")
             }
             refreshGarminUi()
         }
-        if (::updater.isInitialized) updater.resume()
+        if (startupComplete && ::updater.isInitialized) updater.resume()
     }
 
     override fun onDestroy() {
@@ -174,6 +237,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(16))
         })
 
+        if (safeUi) {
+            root.addView(body("Tryb awaryjny interfejsu — błąd Material UI", 14f))
+            root.addView(action("Kopiuj raport błędu") { copyStartupReport() }, matchWrap())
+        }
         val sync = section(root, "Synchronizacja")
         autoStatus = body("", 13f)
         sync.addView(autoStatus, matchWrap())
@@ -199,7 +266,7 @@ class MainActivity : AppCompatActivity() {
         renderMeasurement(null)
 
         val settings = section(root, "Ustawienia")
-        autoSync = MaterialSwitch(this).apply {
+        autoSync = (if (safeUi) Switch(this) else MaterialSwitch(this)).apply {
             text = "Automatyczna synchronizacja"
             minHeight = dp(48)
             setOnCheckedChangeListener { _, checked ->
@@ -226,22 +293,30 @@ class MainActivity : AppCompatActivity() {
         settings.addView(accounts, matchWrap())
         accounts.addView(sectionTitle("MyTANITA"))
         fun field(hint: String, kind: Int, passwordField: Boolean): EditText {
+            if (safeUi) {
+                return EditText(this).apply {
+                    this.hint = hint
+                    setSingleLine(true)
+                    inputType = kind
+                    accounts.addView(this, matchWrap().apply { bottomMargin = dp(8) })
+                }
+            }
             val wrapper = TextInputLayout(this).apply {
                 this.hint = hint
                 boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-                if (passwordField) endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
             }
             val edit = TextInputEditText(wrapper.context).apply {
-                inputType = kind
                 setSingleLine(true)
+                inputType = kind
             }
             wrapper.addView(edit, matchWrap())
+            if (passwordField) wrapper.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
             accounts.addView(wrapper, matchWrap().apply { bottomMargin = dp(8) })
             return edit
         }
         email = field("E-mail MyTANITA", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, false)
         password = field("Hasło MyTANITA", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, true)
-        remember = com.google.android.material.checkbox.MaterialCheckBox(this).apply {
+        remember = (if (safeUi) CheckBox(this) else com.google.android.material.checkbox.MaterialCheckBox(this)).apply {
             text = "Zapamiętaj dane na tym telefonie"
             minHeight = dp(48)
         }
@@ -253,7 +328,7 @@ class MainActivity : AppCompatActivity() {
         }
         accounts.addView(garminLoginButton, matchWrap())
         garminLogoutButton = action("Wyloguj Garmin", outlined = true) {
-            MaterialAlertDialogBuilder(this).setTitle("Wylogować Garmin?")
+            android.app.AlertDialog.Builder(this).setTitle("Wylogować Garmin?")
                 .setMessage("Automatyczna synchronizacja będzie czekać na ponowne logowanie.")
                 .setNegativeButton("Anuluj", null)
                 .setPositiveButton("Wyloguj") { _, _ ->
@@ -281,6 +356,19 @@ class MainActivity : AppCompatActivity() {
         setTextColor(color(com.google.android.material.R.attr.colorOnSurfaceVariant))
     }
     private fun section(parent: LinearLayout, title: String): LinearLayout {
+        if (safeUi) {
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                background = GradientDrawable().apply {
+                    setColor(color(com.google.android.material.R.attr.colorSurfaceContainerLow))
+                    cornerRadius = dp(24).toFloat()
+                }
+            }
+            content.addView(sectionTitle(title), matchWrap())
+            parent.addView(content, matchWrap().apply { bottomMargin = dp(14) })
+            return content
+        }
         val card = MaterialCardView(this).apply {
             radius = dp(24).toFloat()
             cardElevation = 0f
@@ -297,9 +385,14 @@ class MainActivity : AppCompatActivity() {
         parent.addView(card, matchWrap().apply { bottomMargin = dp(14) })
         return content
     }
-    private fun action(title: String, outlined: Boolean = false, callback: () -> Unit): MaterialButton {
-        val button = if (outlined) MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
-            else MaterialButton(this)
+    private fun action(title: String, outlined: Boolean = false, callback: () -> Unit): Button {
+        val button = if (safeUi) Button(this) else MaterialButton(this)
+        if (outlined && button is MaterialButton) {
+            button.backgroundTintList = ColorStateList.valueOf(color(com.google.android.material.R.attr.colorSurface))
+            button.setTextColor(getColor(R.color.tanita_primary))
+            button.strokeWidth = dp(1)
+            button.strokeColor = ColorStateList.valueOf(color(com.google.android.material.R.attr.colorOutlineVariant))
+        }
         return button.apply {
             text = title
             isAllCaps = false

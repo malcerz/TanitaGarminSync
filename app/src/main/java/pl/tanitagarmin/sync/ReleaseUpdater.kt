@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -64,7 +63,7 @@ class ReleaseUpdater(private val activity: Activity, private val status: (String
                     if (release == null) status("Wersja $current • brak nowszego wydania")
                     else {
                         status("Wersja $current • dostępna ${release.tag}")
-                        MaterialAlertDialogBuilder(activity)
+                        android.app.AlertDialog.Builder(activity)
                             .setTitle("Dostępna aktualizacja ${release.tag}")
                             .setMessage("Pobrać i zainstalować nową wersję z GitHub Releases?")
                             .setNegativeButton("Później", null)
