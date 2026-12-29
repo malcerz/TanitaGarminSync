@@ -1,4 +1,4 @@
-# TanitaGarminSync 0.4.1
+# TanitaGarminSync 0.4.2
 
 Android: MyTANITA / Tanita RD-953 → Garmin Connect.
 
@@ -80,3 +80,7 @@ GitHub Actions kompiluje debug APK i testy. Dla main buduje i podpisuje także r
 ## v0.4.1
 
 Poprawki inicjalizacji widoków Material, ekran diagnostyczny i awaryjny interfejs bez utraty ustawień, odłożone sprawdzanie aktualizacji oraz wyłączenie przenoszenia zaszyfrowanych danych logowania na inne urządzenie (klucze Android Keystore pozostają lokalne). Przed publikacją podpisany APK musi przejść test uruchomienia na emulatorze Android 16 w obu motywach.
+
+## v0.4.2
+
+Naprawiono potwierdzony na emulatorze błąd startowy: `PhoneWindow.getInsetsController()` wywoływany przed utworzeniem `DecorView`. Wygląd pasków systemowych jest teraz ustawiany po instalacji widoku i jego podłączeniu do okna, zarówno na ekranie głównym, jak i w logowaniu Garmin. Test startu nadal blokuje publikację przy błędzie; pełny log diagnostyczny jest wypisywany w Actions.

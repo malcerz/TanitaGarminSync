@@ -36,6 +36,7 @@ class GarminLoginActivity : AppCompatActivity() {
         title = "Garmin Connect"
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(buildUi())
+        SystemBars.applyAfterContent(this)
         configureWebView()
         webView.loadUrl(GarminAuthClient.SSO_LOGIN_URL)
         scheduleTicketScan()
@@ -56,11 +57,6 @@ class GarminLoginActivity : AppCompatActivity() {
                 val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
                 v.setPadding(b.left, b.top, b.right, b.bottom)
                 insets
-            }
-            val dark = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-            WindowCompat.getInsetsController(window, this).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
             }
         }
         status = TextView(this).apply {
